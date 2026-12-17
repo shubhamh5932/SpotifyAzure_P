@@ -1,0 +1,16 @@
+{
+	"name": "adf-retail-dev12",
+	"properties": {
+		"trustModeClaimForMi": {
+			"value": "Disabled",
+			"editable": true,
+			"isExplicitlySet": false
+		}
+	},
+	"location": "eastus",
+	"identity": {
+		"type": "SystemAssigned",
+		"principalId": "235c1895-ed5c-4788-9fbe-23a3717867e7",
+		"tenantId": "482c6545-3adc-4466-b1ea-6d1dee257a2e"
+	}
+}

@@ -1,0 +1,430 @@
+{
+	"name": "PL_Retail_Master",
+	"properties": {
+		"description": "Metadata-driven master orchestration pipeline for retail data processing",
+		"activities": [
+			{
+				"name": "SP_Start_Pipeline_Audit",
+				"type": "SqlServerStoredProcedure",
+				"dependsOn": [],
+				"policy": {
+					"timeout": "0.00:15:00",
+					"retry": 2,
+					"retryIntervalInSeconds": 30,
+					"secureOutput": false,
+					"secureInput": false
+				},
+				"userProperties": [],
+				"typeProperties": {
+					"storedProcedureName": "[metadata].[usp_start_pipeline_audit]",
+					"storedProcedureParameters": {
+						"parent_run_id": {
+							"value": null,
+							"type": "String"
+						},
+						"pipeline_name": {
+							"value": {
+								"value": "@pipeline().Pipeline",
+								"type": "Expression"
+							},
+							"type": "String"
+						},
+						"pipeline_run_id": {
+							"value": {
+								"value": "@pipeline().RunId",
+								"type": "Expression"
+							},
+							"type": "String"
+						},
+						"trigger_name": {
+							"value": {
+								"value": "@pipeline().TriggerName",
+								"type": "Expression"
+							},
+							"type": "String"
+						},
+						"trigger_type": {
+							"value": {
+								"value": "@pipeline().TriggerType",
+								"type": "Expression"
+							},
+							"type": "String"
+						}
+					}
+				},
+				"linkedServiceName": {
+					"referenceName": "LS_AzureSQL_Metadata",
+					"type": "LinkedServiceReference"
+				}
+			},
+			{
+				"name": "Lookup_Active_Config",
+				"type": "Lookup",
+				"dependsOn": [
+					{
+						"activity": "SP_Start_Pipeline_Audit",
+						"dependencyConditions": [
+							"Succeeded"
+						]
+					}
+				],
+				"policy": {
+					"timeout": "0.12:00:00",
+					"retry": 0,
+					"retryIntervalInSeconds": 30,
+					"secureOutput": false,
+					"secureInput": false
+				},
+				"userProperties": [],
+				"typeProperties": {
+					"source": {
+						"type": "AzureSqlSource",
+						"sqlReaderQuery": {
+							"value": "@concat(\n    'SELECT * FROM metadata.pipeline_config ',\n    'WHERE is_active = 1 ',\n    if(\n        equals(pipeline().parameters.p_entity_name, 'ALL'),\n        '',\n        concat(\n            'AND entity_name = ''',\n            replace(pipeline().parameters.p_entity_name, '''', ''''''),\n            ''' '\n        )\n    ),\n    'ORDER BY load_sequence'\n)",
+							"type": "Expression"
+						},
+						"queryTimeout": "02:00:00",
+						"partitionOption": "None"
+					},
+					"dataset": {
+						"referenceName": "DS_SQL_Metadata",
+						"type": "DatasetReference"
+					},
+					"firstRowOnly": false
+				}
+			},
+			{
+				"name": "ForEach_Entity",
+				"type": "ForEach",
+				"dependsOn": [
+					{
+						"activity": "Lookup_Active_Config",
+						"dependencyConditions": [
+							"Succeeded"
+						]
+					}
+				],
+				"userProperties": [],
+				"typeProperties": {
+					"items": {
+						"value": "@activity('Lookup_Active_Config').output.value",
+						"type": "Expression"
+					},
+					"isSequential": true,
+					"activities": [
+						{
+							"name": "Execute_Entity_Pipeline",
+							"type": "ExecutePipeline",
+							"dependsOn": [],
+							"policy": {
+								"secureInput": false
+							},
+							"userProperties": [],
+							"typeProperties": {
+								"pipeline": {
+									"referenceName": "PL_Retail_Entity",
+									"type": "PipelineReference"
+								},
+								"waitOnCompletion": true,
+								"parameters": {
+									"p_config": {
+										"value": "@item()",
+										"type": "Expression"
+									},
+									"p_parent_run_id": {
+										"value": "@pipeline().RunId",
+										"type": "Expression"
+									},
+									"p_max_attempts": {
+										"value": "@pipeline().parameters.p_max_attempts",
+										"type": "Expression"
+									}
+								}
+							}
+						}
+					]
+				}
+			},
+			{
+				"name": "SP_End_Audit_Success",
+				"type": "SqlServerStoredProcedure",
+				"dependsOn": [
+					{
+						"activity": "ForEach_Entity",
+						"dependencyConditions": [
+							"Succeeded"
+						]
+					}
+				],
+				"policy": {
+					"timeout": "0.00:10:00",
+					"retry": 2,
+					"retryIntervalInSeconds": 30,
+					"secureOutput": false,
+					"secureInput": false
+				},
+				"userProperties": [],
+				"typeProperties": {
+					"storedProcedureName": "metadata.usp_end_pipeline_audit",
+					"storedProcedureParameters": {
+						"error_code": {
+							"value": null,
+							"type": "String"
+						},
+						"error_message": {
+							"value": null,
+							"type": "String"
+						},
+						"failed_files": {
+							"value": "0",
+							"type": "Int32"
+						},
+						"pipeline_run_id": {
+							"value": {
+								"value": "@pipeline().RunId",
+								"type": "Expression"
+							},
+							"type": "String"
+						},
+						"records_read": {
+							"value": "0",
+							"type": "Int64"
+						},
+						"records_rejected": {
+							"value": "0",
+							"type": "Int64"
+						},
+						"records_written": {
+							"value": "0",
+							"type": "Int64"
+						},
+						"rejected_files": {
+							"value": "0",
+							"type": "Int32"
+						},
+						"skipped_files": {
+							"value": "0",
+							"type": "Int32"
+						},
+						"status": {
+							"value": "SUCCESS",
+							"type": "String"
+						},
+						"successful_files": {
+							"value": "0",
+							"type": "Int32"
+						},
+						"total_files": {
+							"value": "0",
+							"type": "Int32"
+						}
+					}
+				},
+				"linkedServiceName": {
+					"referenceName": "LS_AzureSQL_Metadata",
+					"type": "LinkedServiceReference"
+				}
+			},
+			{
+				"name": "SP_End_Audit_Failed",
+				"type": "SqlServerStoredProcedure",
+				"dependsOn": [
+					{
+						"activity": "ForEach_Entity",
+						"dependencyConditions": [
+							"Failed"
+						]
+					}
+				],
+				"policy": {
+					"timeout": "0.00:10:00",
+					"retry": 2,
+					"retryIntervalInSeconds": 30,
+					"secureOutput": false,
+					"secureInput": false
+				},
+				"userProperties": [],
+				"typeProperties": {
+					"storedProcedureName": "metadata.usp_end_pipeline_audit",
+					"storedProcedureParameters": {
+						"error_code": {
+							"value": "ENTITY_PROCESSING_FAILED",
+							"type": "String"
+						},
+						"error_message": {
+							"value": {
+								"value": "@activity('ForEach_Entity').error.message",
+								"type": "Expression"
+							},
+							"type": "String"
+						},
+						"failed_files": {
+							"value": "0",
+							"type": "Int32"
+						},
+						"pipeline_run_id": {
+							"value": {
+								"value": "@pipeline().RunId",
+								"type": "Expression"
+							},
+							"type": "String"
+						},
+						"records_read": {
+							"value": "0",
+							"type": "Int64"
+						},
+						"records_rejected": {
+							"value": "0",
+							"type": "Int64"
+						},
+						"records_written": {
+							"value": "0",
+							"type": "Int64"
+						},
+						"rejected_files": {
+							"value": "0",
+							"type": "Int32"
+						},
+						"skipped_files": {
+							"value": "0",
+							"type": "Int32"
+						},
+						"status": {
+							"value": "FAILED",
+							"type": "String"
+						},
+						"successful_files": {
+							"value": "0",
+							"type": "Int32"
+						},
+						"total_files": {
+							"value": "0",
+							"type": "Int32"
+						}
+					}
+				},
+				"linkedServiceName": {
+					"referenceName": "LS_AzureSQL_Metadata",
+					"type": "LinkedServiceReference"
+				}
+			},
+			{
+				"name": "Fail_Master_Pipeline",
+				"type": "Fail",
+				"dependsOn": [
+					{
+						"activity": "SP_End_Audit_Failed",
+						"dependencyConditions": [
+							"Succeeded"
+						]
+					}
+				],
+				"userProperties": [],
+				"typeProperties": {
+					"message": {
+						"value": "@activity('ForEach_Entity').error.message",
+						"type": "Expression"
+					},
+					"errorCode": "ENTITY_PROCESSING_FAILED"
+				}
+			},
+			{
+				"name": "SP_End_Audit_Lookup_Failed",
+				"type": "SqlServerStoredProcedure",
+				"dependsOn": [
+					{
+						"activity": "Lookup_Active_Config",
+						"dependencyConditions": [
+							"Failed"
+						]
+					}
+				],
+				"policy": {
+					"timeout": "0.12:00:00",
+					"retry": 0,
+					"retryIntervalInSeconds": 30,
+					"secureOutput": false,
+					"secureInput": false
+				},
+				"userProperties": [],
+				"typeProperties": {
+					"storedProcedureName": "metadata.usp_end_pipeline_audit",
+					"storedProcedureParameters": {
+						"error_code": {
+							"value": "CONFIG_LOOKUP_FAILED",
+							"type": "String"
+						},
+						"error_message": {
+							"value": {
+								"value": "@activity('Lookup_Active_Config').error.message",
+								"type": "Expression"
+							},
+							"type": "String"
+						},
+						"failed_files": {
+							"value": "0",
+							"type": "Int32"
+						},
+						"pipeline_run_id": {
+							"value": {
+								"value": "@pipeline().RunId",
+								"type": "Expression"
+							},
+							"type": "String"
+						},
+						"records_read": {
+							"value": "0",
+							"type": "Int64"
+						},
+						"records_rejected": {
+							"value": "0",
+							"type": "Int64"
+						},
+						"records_written": {
+							"value": "0",
+							"type": "Int64"
+						},
+						"rejected_files": {
+							"value": "0",
+							"type": "Int32"
+						},
+						"skipped_files": {
+							"value": "0",
+							"type": "Int32"
+						},
+						"status": {
+							"value": "FAILED",
+							"type": "String"
+						},
+						"successful_files": {
+							"value": "0",
+							"type": "Int32"
+						},
+						"total_files": {
+							"value": "0",
+							"type": "Int32"
+						}
+					}
+				},
+				"linkedServiceName": {
+					"referenceName": "LS_AzureSQL_Metadata",
+					"type": "LinkedServiceReference"
+				}
+			}
+		],
+		"concurrency": 1,
+		"parameters": {
+			"p_entity_name": {
+				"type": "string",
+				"defaultValue": "ALL"
+			},
+			"p_max_attempts": {
+				"type": "int",
+				"defaultValue": 3
+			}
+		},
+		"annotations": [],
+		"lastPublishTime": "2026-12-02T21:01:44Z"
+	},
+	"type": "Microsoft.DataFactory/factories/pipelines"
+}

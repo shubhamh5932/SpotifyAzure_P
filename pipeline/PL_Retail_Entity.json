@@ -1,0 +1,142 @@
+{
+	"name": "PL_Retail_Entity",
+	"properties": {
+		"description": "Reusable entity-level file discovery and processing pipeline",
+		"activities": [
+			{
+				"name": "Get_Source_Files",
+				"type": "GetMetadata",
+				"dependsOn": [],
+				"policy": {
+					"timeout": "0.00:10:00",
+					"retry": 2,
+					"retryIntervalInSeconds": 30,
+					"secureOutput": false,
+					"secureInput": false
+				},
+				"userProperties": [],
+				"typeProperties": {
+					"dataset": {
+						"referenceName": "DS_ADLS_Folder",
+						"type": "DatasetReference",
+						"parameters": {
+							"p_container": {
+								"value": "@pipeline().parameters.p_config.source_container",
+								"type": "Expression"
+							},
+							"p_folder": {
+								"value": "@pipeline().parameters.p_config.source_folder",
+								"type": "Expression"
+							}
+						}
+					},
+					"fieldList": [
+						"childItems"
+					],
+					"storeSettings": {
+						"type": "AzureBlobFSReadSettings",
+						"recursive": true,
+						"enablePartitionDiscovery": false
+					},
+					"formatSettings": {
+						"type": "BinaryReadSettings"
+					}
+				}
+			},
+			{
+				"name": "Filter_valid_files",
+				"type": "Filter",
+				"dependsOn": [
+					{
+						"activity": "Get_Source_Files",
+						"dependencyConditions": [
+							"Succeeded"
+						]
+					}
+				],
+				"userProperties": [],
+				"typeProperties": {
+					"items": {
+						"value": "@activity('Get_Source_Files').output.childItems",
+						"type": "Expression"
+					},
+					"condition": {
+						"value": "@and(\n    equals(item().type, 'File'),\n    and(\n        startsWith(\n            item().name,\n            pipeline().parameters.p_config.file_prefix\n        ),\n        endsWith(\n            item().name,\n            pipeline().parameters.p_config.file_extension\n        )\n    )\n)",
+						"type": "Expression"
+					}
+				}
+			},
+			{
+				"name": "ForEach_File",
+				"type": "ForEach",
+				"dependsOn": [
+					{
+						"activity": "Filter_valid_files",
+						"dependencyConditions": [
+							"Succeeded"
+						]
+					}
+				],
+				"userProperties": [],
+				"typeProperties": {
+					"items": {
+						"value": "@activity('Filter_valid_files').output.Value",
+						"type": "Expression"
+					},
+					"isSequential": true,
+					"activities": [
+						{
+							"name": "Execute_File_Pipeline",
+							"type": "ExecutePipeline",
+							"dependsOn": [],
+							"policy": {
+								"secureInput": false
+							},
+							"userProperties": [],
+							"typeProperties": {
+								"pipeline": {
+									"referenceName": "PL_Retail_File_Process",
+									"type": "PipelineReference"
+								},
+								"waitOnCompletion": true,
+								"parameters": {
+									"p_config": {
+										"value": "@pipeline().parameters.p_config",
+										"type": "Expression"
+									},
+									"p_file_name": {
+										"value": "@item().name",
+										"type": "Expression"
+									},
+									"p_parent_run_id": {
+										"value": "@pipeline().RunId",
+										"type": "Expression"
+									},
+									"p_max_attempts": {
+										"value": "@pipeline().parameters.p_max_attempts",
+										"type": "Expression"
+									}
+								}
+							}
+						}
+					]
+				}
+			}
+		],
+		"parameters": {
+			"p_config": {
+				"type": "object"
+			},
+			"p_parent_run_id": {
+				"type": "string"
+			},
+			"p_max_attempts": {
+				"type": "int",
+				"defaultValue": 3
+			}
+		},
+		"annotations": [],
+		"lastPublishTime": "2026-12-04T13:20:25Z"
+	},
+	"type": "Microsoft.DataFactory/factories/pipelines"
+}

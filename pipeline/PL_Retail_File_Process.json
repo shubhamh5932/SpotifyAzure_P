@@ -1,0 +1,443 @@
+{
+	"name": "PL_Retail_File_Process",
+	"properties": {
+		"activities": [
+			{
+				"name": "Get_File_Metadata",
+				"type": "GetMetadata",
+				"dependsOn": [],
+				"policy": {
+					"timeout": "0.00:10:00",
+					"retry": 2,
+					"retryIntervalInSeconds": 30,
+					"secureOutput": false,
+					"secureInput": false
+				},
+				"userProperties": [],
+				"typeProperties": {
+					"dataset": {
+						"referenceName": "DS_ADLS_Binary",
+						"type": "DatasetReference",
+						"parameters": {
+							"p_container": {
+								"value": "@pipeline().parameters.p_config.source_container",
+								"type": "Expression"
+							},
+							"p_folder": {
+								"value": "@pipeline().parameters.p_config.source_folder",
+								"type": "Expression"
+							},
+							"p_file_name": {
+								"value": "@pipeline().parameters.p_file_name",
+								"type": "Expression"
+							}
+						}
+					},
+					"fieldList": [
+						"itemName",
+						"itemType",
+						"size",
+						"lastModified"
+					],
+					"storeSettings": {
+						"type": "AzureBlobFSReadSettings",
+						"recursive": true,
+						"enablePartitionDiscovery": false
+					},
+					"formatSettings": {
+						"type": "BinaryReadSettings"
+					}
+				}
+			},
+			{
+				"name": "Lookup_Claim_File",
+				"type": "Lookup",
+				"dependsOn": [
+					{
+						"activity": "Get_File_Metadata",
+						"dependencyConditions": [
+							"Succeeded"
+						]
+					}
+				],
+				"policy": {
+					"timeout": "0.12:00:00",
+					"retry": 0,
+					"retryIntervalInSeconds": 30,
+					"secureOutput": false,
+					"secureInput": false
+				},
+				"userProperties": [],
+				"typeProperties": {
+					"source": {
+						"type": "AzureSqlSource",
+						"sqlReaderStoredProcedureName": "metadata.usp_claim_file",
+						"storedProcedureParameters": {
+							"config_id": {
+								"type": "Int32",
+								"value": {
+									"value": "@pipeline().parameters.p_config.config_id\r\n",
+									"type": "Expression"
+								}
+							},
+							"file_name": {
+								"type": "String",
+								"value": {
+									"value": "@pipeline().parameters.p_file_name",
+									"type": "Expression"
+								}
+							},
+							"file_size": {
+								"type": "Int64",
+								"value": {
+									"value": "@activity('Get_File_Metadata').output.size",
+									"type": "Expression"
+								}
+							},
+							"last_modified": {
+								"type": "DateTime",
+								"value": {
+									"value": "@formatDateTime(\r\n    activity('Get_File_Metadata').output.lastModified,\r\n    'yyyy-MM-ddTHH:mm:ss.fffffff'\r\n)",
+									"type": "Expression"
+								}
+							},
+							"max_attempts": {
+								"type": "Int32",
+								"value": {
+									"value": "@pipeline().parameters.p_max_attempts",
+									"type": "Expression"
+								}
+							},
+							"pipeline_run_id": {
+								"type": "String",
+								"value": {
+									"value": "@pipeline().RunId",
+									"type": "Expression"
+								}
+							},
+							"source_path": {
+								"type": "String",
+								"value": {
+									"value": "@concat(\n    pipeline().parameters.p_config.source_container,\n    '/',\n    pipeline().parameters.p_config.source_folder,\n    '/',\n    pipeline().parameters.p_file_name\n)",
+									"type": "Expression"
+								}
+							}
+						},
+						"queryTimeout": "02:00:00",
+						"partitionOption": "None"
+					},
+					"dataset": {
+						"referenceName": "DS_SQL_Metadata",
+						"type": "DatasetReference"
+					}
+				}
+			},
+			{
+				"name": "If_Should_Process",
+				"type": "IfCondition",
+				"dependsOn": [
+					{
+						"activity": "Lookup_Claim_File",
+						"dependencyConditions": [
+							"Succeeded"
+						]
+					}
+				],
+				"userProperties": [],
+				"typeProperties": {
+					"expression": {
+						"value": "@equals(activity('Lookup_Claim_File').output.firstRow\n    .should_process, \n    true\n)",
+						"type": "Expression"
+					},
+					"ifFalseActivities": [
+						{
+							"name": "Fail_File_Not_Eligible",
+							"type": "Fail",
+							"dependsOn": [],
+							"userProperties": [],
+							"typeProperties": {
+								"message": {
+									"value": "@activity('Lookup_Claim_File').output.firstRow.decision",
+									"type": "Expression"
+								},
+								"errorCode": "FILE_NOT_ELIGIBLE"
+							}
+						}
+					],
+					"ifTrueActivities": [
+						{
+							"name": "Copy_To_Bronze",
+							"description": "Copy eligible raw files from Landing to Bronze",
+							"type": "Copy",
+							"dependsOn": [],
+							"policy": {
+								"timeout": "0.00:10:00",
+								"retry": 2,
+								"retryIntervalInSeconds": 30,
+								"secureOutput": false,
+								"secureInput": false
+							},
+							"userProperties": [],
+							"typeProperties": {
+								"source": {
+									"type": "BinarySource",
+									"storeSettings": {
+										"type": "AzureBlobFSReadSettings",
+										"recursive": true
+									},
+									"formatSettings": {
+										"type": "BinaryReadSettings"
+									}
+								},
+								"sink": {
+									"type": "BinarySink",
+									"storeSettings": {
+										"type": "AzureBlobFSWriteSettings"
+									}
+								},
+								"enableStaging": false
+							},
+							"inputs": [
+								{
+									"referenceName": "DS_ADLS_Binary",
+									"type": "DatasetReference",
+									"parameters": {
+										"p_container": {
+											"value": "@pipeline().parameters.p_config.source_container",
+											"type": "Expression"
+										},
+										"p_folder": {
+											"value": "@pipeline().parameters.p_config.source_folder",
+											"type": "Expression"
+										},
+										"p_file_name": {
+											"value": "@pipeline().parameters.p_file_name",
+											"type": "Expression"
+										}
+									}
+								}
+							],
+							"outputs": [
+								{
+									"referenceName": "DS_ADLS_Binary",
+									"type": "DatasetReference",
+									"parameters": {
+										"p_container": "@pipeline().parameters.p_config.target_container",
+										"p_folder": {
+											"value": "@pipeline().parameters.p_config.target_folder",
+											"type": "Expression"
+										},
+										"p_file_name": {
+											"value": "@pipeline().parameters.p_file_name",
+											"type": "Expression"
+										}
+									}
+								}
+							]
+						},
+						{
+							"name": "SP_Mark_Ingested",
+							"type": "SqlServerStoredProcedure",
+							"dependsOn": [
+								{
+									"activity": "Copy_To_Bronze",
+									"dependencyConditions": [
+										"Succeeded"
+									]
+								}
+							],
+							"policy": {
+								"timeout": "0.00:10:00",
+								"retry": 2,
+								"retryIntervalInSeconds": 30,
+								"secureOutput": false,
+								"secureInput": false
+							},
+							"userProperties": [],
+							"typeProperties": {
+								"storedProcedureName": "[metadata].[usp_update_file_status]",
+								"storedProcedureParameters": {
+									"archive_path": {
+										"value": null,
+										"type": "String"
+									},
+									"attempt_count": {
+										"value": {
+											"value": "@activity('Lookup_Claim_File').output.firstRow.attempt_count",
+											"type": "Expression"
+										},
+										"type": "Int32"
+									},
+									"error_message": {
+										"value": null,
+										"type": "String"
+									},
+									"file_id": {
+										"value": {
+											"value": "@activity('Lookup_Claim_File').output.firstRow.file_id",
+											"type": "Expression"
+										},
+										"type": "Int64"
+									},
+									"new_status": {
+										"value": "INGESTED",
+										"type": "String"
+									},
+									"pipeline_run_id": {
+										"value": {
+											"value": "@pipeline().RunId",
+											"type": "Expression"
+										},
+										"type": "String"
+									},
+									"records_read": {
+										"value": null,
+										"type": "Int64"
+									},
+									"records_rejected": {
+										"value": null,
+										"type": "Int64"
+									},
+									"records_written": {
+										"value": null,
+										"type": "Int64"
+									},
+									"target_path": {
+										"value": {
+											"value": "@concat(\n    pipeline().parameters.p_config.target_container,\n    '/',\n    pipeline().parameters.p_config.target_folder,\n    '/',\n    pipeline().parameters.p_file_name\n)",
+											"type": "Expression"
+										},
+										"type": "String"
+									}
+								}
+							},
+							"linkedServiceName": {
+								"referenceName": "LS_AzureSQL_Metadata",
+								"type": "LinkedServiceReference"
+							}
+						},
+						{
+							"name": "SP_Mark_Failed",
+							"type": "SqlServerStoredProcedure",
+							"dependsOn": [
+								{
+									"activity": "Copy_To_Bronze",
+									"dependencyConditions": [
+										"Failed"
+									]
+								}
+							],
+							"policy": {
+								"timeout": "0.00:10:00",
+								"retry": 2,
+								"retryIntervalInSeconds": 30,
+								"secureOutput": false,
+								"secureInput": false
+							},
+							"userProperties": [],
+							"typeProperties": {
+								"storedProcedureName": "[metadata].[usp_update_file_status]",
+								"storedProcedureParameters": {
+									"archive_path": {
+										"value": null,
+										"type": "String"
+									},
+									"attempt_count": {
+										"value": {
+											"value": "@activity('Lookup_Claim_File').output.firstRow.attempt_count",
+											"type": "Expression"
+										},
+										"type": "Int32"
+									},
+									"error_message": {
+										"value": {
+											"value": "@activity('Copy_To_Bronze').error.message",
+											"type": "Expression"
+										},
+										"type": "String"
+									},
+									"file_id": {
+										"value": {
+											"value": "@activity('Lookup_Claim_File').output.firstRow.file_id",
+											"type": "Expression"
+										},
+										"type": "Int64"
+									},
+									"new_status": {
+										"value": "FAILED",
+										"type": "String"
+									},
+									"pipeline_run_id": {
+										"value": {
+											"value": "@pipeline().RunId",
+											"type": "Expression"
+										},
+										"type": "String"
+									},
+									"records_read": {
+										"value": null,
+										"type": "Int64"
+									},
+									"records_rejected": {
+										"value": null,
+										"type": "Int64"
+									},
+									"records_written": {
+										"value": null,
+										"type": "Int64"
+									},
+									"target_path": {
+										"value": null,
+										"type": "String"
+									}
+								}
+							},
+							"linkedServiceName": {
+								"referenceName": "LS_AzureSQL_Metadata",
+								"type": "LinkedServiceReference"
+							}
+						},
+						{
+							"name": "Fail_File_Copy",
+							"type": "Fail",
+							"dependsOn": [
+								{
+									"activity": "SP_Mark_Failed",
+									"dependencyConditions": [
+										"Succeeded"
+									]
+								}
+							],
+							"userProperties": [],
+							"typeProperties": {
+								"message": {
+									"value": "@activity('Copy_To_Bronze').error.message",
+									"type": "Expression"
+								},
+								"errorCode": "FILE_COPY_FAILED"
+							}
+						}
+					]
+				}
+			}
+		],
+		"parameters": {
+			"p_config": {
+				"type": "object"
+			},
+			"p_file_name": {
+				"type": "string"
+			},
+			"p_parent_run_id": {
+				"type": "string"
+			},
+			"p_max_attempts": {
+				"type": "int",
+				"defaultValue": 3
+			}
+		},
+		"annotations": [],
+		"lastPublishTime": "2026-12-04T13:20:25Z"
+	},
+	"type": "Microsoft.DataFactory/factories/pipelines"
+}
